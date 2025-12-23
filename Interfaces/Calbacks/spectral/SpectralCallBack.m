@@ -37,17 +37,40 @@ if string(app.fresnel_kml.Value) == "Yes"
     end
 end
 % axes setting
-children = app.LSP_result.Children;
-delete(children);
-children = app.SNRPanel.Children;
-delete(children);
-if string(app.ispic.Value) == "Yes"
-    axes_dsnr = axes(app.SNRPanel);
-    axes_lsp = axes(app.LSP_result);
-else
-    axes_dsnr = [];
-    axes_lsp = [];
+% children = app.LSP_result.Children;
+% delete(children);
+% children = app.SNRPanel.Children;
+% delete(children);
+% if string(app.ispic.Value) == "Yes"
+%     axes_dsnr = axes(app.SNRPanel);
+%     axes_lsp = axes(app.LSP_result);
+% else
+%     axes_dsnr = [];
+%     axes_lsp = [];
+% end
+%% =========================
+% UI Axes 安全初始化（方案2）
+%% =========================
+
+axes_dsnr = [];
+axes_lsp  = [];
+
+% -------- SNR 面板 --------
+if isprop(app,'SNRPanel') && isvalid(app.SNRPanel)
+    delete(app.SNRPanel.Children);
+    if string(app.ispic.Value) == "Yes"
+        axes_dsnr = axes(app.SNRPanel);
+    end
 end
+
+% -------- LSP 面板（可选）--------
+if isprop(app,'LSP_result') && isvalid(app.LSP_result)
+    delete(app.LSP_result.Children);
+    if string(app.ispic.Value) == "Yes"
+        axes_lsp = axes(app.LSP_result);
+    end
+end
+
 
 
 

@@ -1,8 +1,34 @@
-function [refl_h, id, psd, pks, dsnr, f] = snr2RH_lsp(sinelv, snr, wave_length, hell, hgtlim)
+function [refl_h, id, psd, pks, dsnr, f] = snr2RH_lsp(sinelv, snr, wave_length, hell, hgtlim,useWavelet)
 
-% detrend
-p = polyfit(sinelv, snr, 2);
-dsnr = snr - polyval(p, sinelv);
+% detrend  去趋势
+%p = polyfit(sinelv, snr, 2);
+%dsnr = snr - polyval(p, sinelv);
+
+% %% 采用小波去趋势
+% % 小波分解
+% wname = 'db4';      % 常用 Daubechies 小波
+% level = 4;          % 分解层数（经验 4–6）
+% 
+% [C,L] = wavedec(snr, level, wname);
+% 
+% % 仅保留高频细节分量
+% A_trend = wrcoef('a', C, L, wname, level);  % 低频趋势
+% dsnr = snr - A_trend;                       % 去趋势后的 SNR
+
+if useWavelet
+    %% 小波去趋势
+    wname = 'db4';
+    level = 4;
+    [C,L] = wavedec(snr, level, wname);
+    A_trend = wrcoef('a', C, L, wname, level);
+    dsnr = snr - A_trend;
+else
+    %% 二项式去趋势
+    p = polyfit(sinelv, snr, 2);
+    dsnr = snr - polyval(p, sinelv);
+end
+
+%% 结束
 
 rh_lim = hell - hgtlim;
 % f_lim = 2*rh_lim./wave_length;
