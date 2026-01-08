@@ -2,20 +2,20 @@
 % Station configuration parameters
 % ===============================
 
-azi_lim = [0, 220];                          % double
+azi_lim = [0, 180];                          % double
 azi_mask = [NaN, NaN];                       % double
-elv_lim = [5, 30];                           % double
+elv_lim = [5, 15];                           % double
 
 sta_asl = 2;                                % double
-sta_lat = 34.147;                            % double
-sta_lon = -103.407;                          % double
+sta_lat =  23.3217;                            % double
+sta_lon = 104.2030;                          % double
 
 station_belong = 'USA';                      % char
-station_name   = 'p038';                     % char
+station_name   = 'YOU4';                     % char
 
-staxyz = [-1225471.8084, ...
-          -5141071.4857, ...
-           3560657.2355];                    % double
+staxyz = [-1438147.8520, ...
+          5682240.1114, ...
+           2510042.7436];                    % double
 
 tide_range = [-2, 2.5];                      % double
 

@@ -10,6 +10,7 @@ elv_high = Operation_settings.elv(2);
 slvlr = [];
 lspy = [];
 sinelv = sind(SNRdata(:,2));
+useWavelet = strcmp(app.window_choose_2.Value, 'On');
 
 SNR = sqrt(10.^(SNRdata(:,7)./10));
 deln = isnan(SNR(:,1)) == 1;
@@ -28,7 +29,7 @@ end
 
 %% The first retrieval
 hgtlim = [hgtlim(2), hgtlim(1)];
-[reflh1, id, psd, pks, dsnr, f] = snr2RH_lsp(sinelv, SNR, Lcar, hell, hgtlim);
+[reflh1, id, psd, pks, dsnr, f] = snr2RH_lsp(sinelv, SNR, Lcar, hell, hgtlim,useWavelet);
 if isnan(pks)
     return
 end
@@ -54,7 +55,7 @@ if tropd == 1
 
         sinelv = sind(thetarefr).';
 
-        [reflh1, id, psd, pks, dsnr, f] = snr2RH_lsp(sinelv, SNR, Lcar, hell, hgtlim);
+        [reflh1, id, psd, pks, dsnr, f] = snr2RH_lsp(sinelv, SNR, Lcar, hell, hgtlim,useWavelet);
         if isnan(pks)
             return
         end
@@ -74,7 +75,7 @@ elseif tropd==2
 
         sinelv=sind(elv+dele);
         thetarefr = elv+dele;
-        [reflh1, id, psd, pks, dsnr, f] = snr2RH_lsp(sinelv, SNR, Lcar, hell, hgtlim);
+        [reflh1, id, psd, pks, dsnr, f] = snr2RH_lsp(sinelv, SNR, Lcar, hell, hgtlim,useWavelet);
         if isnan(pks)
             return
         end
@@ -156,62 +157,117 @@ if nol1 == 0
 
     if nol1==0
         slvlr(cnt,7) = reflh1(id);                           % L1 slvl
-        % %% 这里来提取振幅和相位，初始值使用半初值。
-        %% =========================
-        % 振幅 & 相位提取（SNR 周期法）
-        %% =========================
-
+        % =========================
         % 已知量
+        % =========================
         A = dsnr(:);          % SNR 残差（列向量）
         d = sinelv(:);        % sin(仰角)
         h = reflh1(id);       % 反射高度
         Lcar = Lcar;          % 载波波长
 
-        % 拟合模型
-        fun = @(x,d) x(1) * cos( (4*pi*h/Lcar).*d + x(2) );
-        % x(1) = B, x(2) = e
-
-        % 初值
-        B0 = (max(A) - min(A)) / 2;   % 半振幅初值
-        e0 = 0;                       % 相位初值
-        x0 = [B0, e0];
-
-        % 非线性最小二乘
-        options = optimoptions('lsqcurvefit','Display','off');
-        [x, resnorm] = lsqcurvefit(fun, x0, d, A, [], [], options);
-
-        % 初始解
-        B_est = x(1);
-        e_est = x(2);
+        %% =========================
+        % 经验初值
+        %% =========================
+        B0 = (max(A) - min(A))/2;  % 半振幅初值
+        e0 = 0;                   % 相位初值
 
         %% =========================
-        % SNR 周期法：整周期校正（公式 3-7）
+        % 是否启用 PID 初值优化
         %% =========================
-        % 将相位限制在 [-2π, 2π]
+        usePID = strcmp(app.window_choose_3.Value, 'On');
 
-        while e_est >  2*pi
-            e_est = e_est - 2*pi;
+        if usePID
+            %% =========================
+            % PID 启发式初值优化
+            %% =========================
+            B = B0;
+            e = e0;
+
+            % PID 参数（经验即可，不影响后续收敛）
+            Kp = 0.6;
+            Ki = 0.05;
+            Kd = 0.2;
+
+            alphaB = 0.01;   % 振幅步长
+            alphae = 0.02;   % 相位步长
+
+            E_prev = inf;
+            E_int  = 0;
+            maxIter = 30;
+
+            for k = 1:maxIter
+                % 模型预测
+                A_hat = B * cos((4*pi*h/Lcar).*d + e);
+
+                % 均方误差
+                E = mean((A - A_hat).^2);
+
+                % PID 控制量
+                dE = E - E_prev;
+                E_int = max(min(E_int + E, 1e3), -1e3);
+
+                u = Kp*E + Ki*E_int + Kd*dE;
+                u = max(min(u, 1e3), -1e3);
+
+                % 参数更新
+                B = B - alphaB * u;
+                e = e - alphae * u;
+
+                % 物理约束
+                B = max(min(B, 2*B0), 0);
+
+                % 相位约束 [-pi, pi]
+                if e > pi
+                    e = e - 2*pi;
+                elseif e < -pi
+                    e = e + 2*pi;
+                end
+
+                E_prev = E;
+            end
+
+            x0 = [B, e];     % PID 优化后的初值
+
+        else
+            %% =========================
+            % 不使用 PID：直接经验初值
+            %% =========================
+            x0 = [B0, e0];
         end
 
+        %% =========================
+        % 非线性最小二乘拟合（sin 拟合）
+        %% =========================
+        fun = @(x,d) x(1) * sin((4*pi*h/Lcar).*d + x(2));
+
+        options = optimoptions('lsqcurvefit','Display','off');
+        [x, ~] = lsqcurvefit(fun, x0, d, A, [], [], options);
+
+        B_est = x(1);   % 振幅
+        e_est = x(2);   % 相位（弧度）
+
+        %% =========================
+        % Python 风格相位修正
+        %% =========================
+
+        % 整周期 ±2π
+        while e_est > 2*pi
+            e_est = e_est - 2*pi;
+        end
         while e_est < -2*pi
             e_est = e_est + 2*pi;
         end
 
-        %% =========================
-        % SNR 周期法：半周期校正（公式 3-8）
-        %% =========================
-        % 若振幅为负，则发生 π 跳变
-
+        % 半周期处理（振幅为负）
         if B_est < 0
-            B_est = -B_est;           % 振幅取正
-            e_est = e_est + pi;       % 相位补偿 π
+            B_est = -B_est;
+            e_est = e_est + pi;
         end
 
-        % 再次保证相位仍在 [-2π, 2π]
-        while e_est >  2*pi
+        % 再次整周期约束 ±2π
+        while e_est > 2*pi
             e_est = e_est - 2*pi;
         end
-
         while e_est < -2*pi
             e_est = e_est + 2*pi;
         end
@@ -219,9 +275,11 @@ if nol1 == 0
         %% =========================
         % 结果存储
         %% =========================
-        slvlr(cnt,7) = B_est;   % 校正后的振幅
-        slvlr(cnt,8) = e_est;   % 校正后的相位
-        
+        slvlr(cnt,7) = B_est;
+        slvlr(cnt,8) = e_est;
+
+
+
 
     else
         slvlr(cnt,7) = NaN;

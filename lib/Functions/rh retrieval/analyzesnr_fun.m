@@ -142,6 +142,12 @@ for aa = 1:size(allsats,1) %遍历所有卫星
         if fwd==0
             sat2tr=flipud(sat2tr);                    
         end
+         % 新增轨道方向变量
+        if fwd == 1
+            orbit_dir = 'S';
+        else
+            orbit_dir = 'D';
+        end
 
         if abs(sat2tr(end,4)-sat2tr(1,4)) < 300         
             continue
@@ -161,7 +167,7 @@ for aa = 1:size(allsats,1) %遍历所有卫星
                     continue
                 end
                 [slvlr_win,lspy_win,cnt] = analyze(app,SNR_windata,ahgt,ahgt_bounds,band,gnss_system,hgtlim,plim,tlim,nol1,tropd,hell, ...
-                   tempsnr,templsp,cnt,ltdrun,tdatenum,doo,aa,axes_dsnr,axes_lsp,pant,tmant,eant,ah,aw,lambda,tmlim,elim);
+                   tempsnr,templsp,cnt,ltdrun,tdatenum,doo,aa,axes_dsnr,axes_lsp,pant,tmant,eant,ah,aw,lambda,tmlim,elim,orbit_dir);
                 if numel(slvlr_win) ~= 0
                     slvlr = [slvlr;slvlr_win(end,:)];
                     lspy = [lspy;lspy_win(end,:)];
@@ -171,7 +177,7 @@ for aa = 1:size(allsats,1) %遍历所有卫星
         elseif string(app.window_choose.Value) == "Off"
             snr_data_in = sat2tr;
             [slvlr_off,lspy_off,cnt] = analyze(app,snr_data_in,ahgt,ahgt_bounds,band,gnss_system,hgtlim,plim,tlim,nol1,tropd,hell, ...
-               tempsnr,templsp,cnt,ltdrun,tdatenum,doo,aa,axes_dsnr,axes_lsp,pant,tmant,eant,ah,aw,lambda,tmlim,elim);
+               tempsnr,templsp,cnt,ltdrun,tdatenum,doo,aa,axes_dsnr,axes_lsp,pant,tmant,eant,ah,aw,lambda,tmlim,elim,orbit_dir);
             if numel(slvlr_off) ~= 0
                 slvlr = [slvlr;slvlr_off(end,:)];
                 lspy = [lspy;lspy_off(end,:)];

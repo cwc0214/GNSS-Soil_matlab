@@ -1,6 +1,6 @@
 function [slvlr,lspy,cnt] = analyze(app,SNRdata,ahgt,ahgt_bounds,band,gnss_system,hgtlim,plim,tlim ...
     ,nol1,tropd,hell ...
-    ,tempsnr,templsp,cnt,ltdrun,tdatenum,doo,aa,axes_dsnr,axes_lsp,pant,tmant,eant,ah,aw,lambda,tmlim,elim)
+    ,tempsnr,templsp,cnt,ltdrun,tdatenum,doo,aa,axes_dsnr,axes_lsp,pant,tmant,eant,ah,aw,lambda,tmlim,elim,orbit_dir)
 
 global Operation_settings
 plat = Operation_settings.station_l(2);
@@ -11,6 +11,7 @@ slvlr = [];
 lspy = [];
 sinelv = sind(SNRdata(:,2));
 useWavelet = strcmp(app.window_choose_2.Value, 'On');
+useKar = strcmp(app.window_choose_4.Value, 'On');
 
 SNR = sqrt(10.^(SNRdata(:,7)./10));
 deln = isnan(SNR(:,1)) == 1;
@@ -18,6 +19,7 @@ SNR(deln,:) = [];
 sinelv(deln,:) = [];
 elv = SNRdata(:,2);
 elv(deln) = [];
+sord=orbit_dir;
 
 Lcar = get_wave_length(gnss_system, band, aa);
 
@@ -54,6 +56,26 @@ if tropd == 1
         end
 
         sinelv = sind(thetarefr).';
+        % =========================
+        % 可视化：对流层对高度角的影响（仅显示，不参与反演）
+        % =========================
+            % figure('Name','Tropospheric Effect on Elevation Angle');
+            % subplot(2,1,1)
+            % plot(elv, thetarefr' - elv, '.');
+            % grid on
+            % xlabel('原始高度角')
+            % ylabel('高度角补偿增量')
+            % title('对流层精细建模高度角补偿优化')
+            % 
+            % subplot(2,1,2)
+            % plot(elv, sind(thetarefr) - sind(elv), '.');
+            % grid on
+            % xlabel('Geometric elevation angle (deg)')
+            % ylabel('\Delta sin(elevation)')
+            % title('Change in sin(elevation)')
+            % 
+
+        
 
         [reflh1, id, psd, pks, dsnr, f] = snr2RH_lsp(sinelv, SNR, Lcar, hell, hgtlim,useWavelet);
         if isnan(pks)
@@ -144,12 +166,14 @@ if nol1 == 0
     slvlr(cnt,1) = tdatenum + mean(SNRdata(:,4))/86400;       % datenum
     slvlr(cnt,2) = doo;                                       % prn
     if tropd ~= 0                                             % tan(th)/dth/dt
-        slvlr(cnt,3)=tand(mean(thetarefr(:)))/(((pi/180)*(thetarefr(end)-thetarefr(1)))...
-            /(SNRdata(end,4)-SNRdata(1,4)));
-        clear thetarefr
+        %slvlr(cnt,3)=tand(mean(thetarefr(:)))/(((pi/180)*(thetarefr(end)-thetarefr(1)))...
+        %    /(SNRdata(end,4)-SNRdata(1,4)));
+        %clear thetarefr
+        slvlr(cnt,3)=sord;
     else
-        slvlr(cnt,3)=tand(mean(SNRdata(:,2)))/(((pi/180)*(SNRdata(end,2)-SNRdata(1,2)))...
-            /(SNRdata(end,4)-SNRdata(1,4)));
+        %slvlr(cnt,3)=tand(mean(SNRdata(:,2)))/(((pi/180)*(SNRdata(end,2)-SNRdata(1,2)))...
+        %    /(SNRdata(end,4)-SNRdata(1,4)));
+        slvlr(cnt,3)=sord;
     end
     slvlr(cnt,4)=min(SNRdata(:,2));                          % THETA MIN
     slvlr(cnt,5)=max(SNRdata(:,2));                          % THETA MAX
@@ -169,6 +193,7 @@ if nol1 == 0
         % 经验初值
         %% =========================
         B0 = (max(A) - min(A))/2;  % 半振幅初值
+        
         e0 = 0;                   % 相位初值
 
         %% =========================
@@ -234,6 +259,27 @@ if nol1 == 0
             %% =========================
             x0 = [B0, e0];
         end
+         %% =========================
+        % 是否启用 线性 初值优化
+        %% =========================
+        usetd = strcmp(app.window_choose_5.Value, 'On');
+
+        if usetd
+            N = length(A);
+            Y = fft(A - mean(A));        % 去掉均值
+            [~, idx] = max(abs(Y(2:floor(N/2))));
+            idx = idx + 1;               % 对应主频
+            B0td = 2*abs(Y(idx))/N;        % 初步振幅
+            phi0 = angle(Y(idx));        % 初步相位
+            x0 = [B0td, phi0];
+
+
+        else
+            %% =========================
+            % 不使用线性：直接经验初值
+            %% =========================
+            x0 = [B0, e0];
+        end
 
         %% =========================
         % 非线性最小二乘拟合
@@ -242,33 +288,165 @@ if nol1 == 0
         options = optimoptions('lsqcurvefit','Display','off');
         [x, ~] = lsqcurvefit(fun, x0, d, A, [], [], options);
 
-        B_est = x(1);
-        e_est = x(2);
+        B_nls = x(1);
+        e_nls = x(2);
 
         %% =========================
-        % SNR 周期法校正：整周期
-        %% =========================
-        while e_est >  2*pi
-            e_est = e_est - 2*pi;
+        % SNR 周期法校正（NLS）
+        %=========================
+        while e_nls >  2*pi
+            e_nls = e_nls - 2*pi;
         end
-        while e_est < -2*pi
-            e_est = e_est + 2*pi;
+        while e_nls < -2*pi
+            e_nls = e_nls + 2*pi;
+        end
+        if B_nls < 0
+            B_nls = -B_nls;
+            e_nls = e_nls + pi;
+        end
+        while e_nls >  2*pi
+            e_nls = e_nls - 2*pi;
+        end
+        while e_nls < -2*pi
+            e_nls = e_nls + 2*pi;
         end
 
+        % NLS 拟合值
+        A_nls_fit = B_nls * cos((4*pi*h/Lcar).*d + e_nls);
+
+        % 计算 NLS MSE
+        mse_nls = mean((A - A_nls_fit).^2);
+
         %% =========================
-        % SNR 周期法校正：半周期
+        % NLS 拟合结果可视化
         %% =========================
-        if B_est < 0
-            B_est = -B_est;
-            e_est = e_est + pi;
+        % 
+        % figure; hold on; grid on;
+        % 
+        % % 1. 原始 SNR 残差散点
+        % scatter(d, A, 25, 'b', 'filled', ...
+        %     'DisplayName', 'Observed SNR residuals');
+        % 
+        % % 2. 为了画平滑曲线，对 d 排序
+        % [d_sort, idx] = sort(d);
+        % A_fit_sort = A_nls_fit(idx);
+        % 
+        % % 3. 拟合曲线
+        % plot(d_sort, A_fit_sort, 'r-', 'LineWidth', 2, ...
+        %     'DisplayName', 'NLS fitted curve');
+        % 
+        % % 4. 坐标与标题
+        % xlabel('sin(Elevation)');
+        % ylabel('SNR Residual');
+        % title(sprintf('NLS Fit: B = %.3f, e = %.3f rad, MSE = %.4e', ...
+        %     B_nls, e_nls, mse_nls));
+        % 
+        % legend('Location','best');
+
+        %% =========================
+        % 是否使用鲁棒最小二乘
+        %% =========================
+        usePSO = strcmp(app.window_choose_4.Value, 'On');  % 复用原开关
+
+        omega = 4*pi*h/Lcar;
+
+        if usePSO
+            %% =========================
+            % 鲁棒最小二乘（Robust NLS）
+            %% =========================
+            modelFun = @(beta, x) beta(1) * cos(omega*x + beta(2));
+            beta0 = [B0, e0];   % 初值（可用 NLS 初值）
+
+            opts_robust = statset('nlinfit');
+            opts_robust.RobustWgtFun = 'bisquare';  % 推荐
+            opts_robust.Display = 'off';
+
+            try
+                beta_robust = nlinfit(d, A, modelFun, beta0, opts_robust);
+
+                B_robust = beta_robust(1);
+                e_robust = beta_robust(2);
+
+                A_robust_fit = modelFun(beta_robust, d);
+                mse_robust = mean((A - A_robust_fit).^2);
+
+            catch
+                B_robust = NaN;
+                e_robust = NaN;
+                mse_robust = Inf;
+            end
+
+            %% =========================
+            % 输出对比结果
+            %% =========================
+            B_est = B_robust;
+            e_est = e_robust;
+
+            fprintf('cnt=%d, MSE NLS=%.6f, MSE Robust=%.6f --> ', ...
+                cnt, mse_nls, mse_robust);
+
+            if mse_robust < mse_nls
+                fprintf('结论：鲁棒最小二乘拟合更好\n');
+            elseif mse_robust > mse_nls
+                fprintf('结论：普通 NLS 拟合更好\n');
+            else
+                fprintf('结论：鲁棒最小二乘与 NLS 拟合效果相同\n');
+            end
+
+        else
+            %% =========================
+            % 不使用鲁棒方法，退回普通 NLS
+            %% =========================
+            B_est = B_nls;
+            e_est = e_nls;
+            mse_robust = NaN;
+
+            fprintf('cnt=%d, MSE NLS=%.6f, Robust 未使用 --> 结论：仅 NLS 可用\n', ...
+                cnt, mse_nls);
         end
 
-        % 再次约束相位
-        while e_est >  2*pi
-            e_est = e_est - 2*pi;
-        end
-        while e_est < -2*pi
-            e_est = e_est + 2*pi;
+%%   SNR_Result_Nom采用的输出
+        % 获取当前 App 类名
+        appName = class(app);  % 假设 app 是你的 App 对象
+
+        % 判断是否是指定 App
+        if strcmp(appName, 'SNR_Result_NoM')
+            %% =========================
+            % 非线性最小二乘拟合（sin 拟合）
+            %% =========================
+            fun = @(x,d) x(1) * sin((4*pi*h/Lcar).*d + x(2));
+
+            options = optimoptions('lsqcurvefit','Display','off');
+            [x, ~] = lsqcurvefit(fun, x0, d, A, [], [], options);
+
+            B_est = x(1);   % 振幅
+            e_est = x(2);   % 相位（弧度）
+
+            %% =========================
+            % Python 风格相位修正
+            %% =========================
+
+            % 整周期 ±2π
+            while e_est > 2*pi
+                e_est = e_est - 2*pi;
+            end
+            while e_est < -2*pi
+                e_est = e_est + 2*pi;
+            end
+
+            % 半周期处理（振幅为负）
+            if B_est < 0
+                B_est = -B_est;
+                e_est = e_est + pi;
+            end
+
+            % 再次整周期约束 ±2π
+            while e_est > 2*pi
+                e_est = e_est - 2*pi;
+            end
+            while e_est < -2*pi
+                e_est = e_est + 2*pi;
+            end
         end
 
         %% =========================
