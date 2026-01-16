@@ -7,15 +7,15 @@ azi_mask = [NaN, NaN];                       % double
 elv_lim = [5, 15];                           % double
 
 sta_asl = 2;                                % double
-sta_lat =  23.3217;                            % double
-sta_lon = 104.2030;                          % double
+sta_lat =  43.881;                            % double
+sta_lon = -104.186;                          % double
 
 station_belong = 'USA';                      % char
-station_name   = 'YOU4';                     % char
+station_name   = 'P043';                     % char
 
-staxyz = [-1438147.8520, ...
-          5682240.1114, ...
-           2510042.7436];                    % double
+staxyz = [-1128701.5937, ...
+          -4465270.5852, ...
+           4399615.9675];                    % double
 
 tide_range = [-2, 2.5];                      % double
 

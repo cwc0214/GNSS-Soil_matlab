@@ -193,7 +193,7 @@ if nol1 == 0
         % 经验初值
         %% =========================
         B0 = (max(A) - min(A))/2;  % 半振幅初值
-        
+        B0=15;
         e0 = 0;                   % 相位初值
 
         %% =========================
@@ -272,6 +272,25 @@ if nol1 == 0
             B0td = 2*abs(Y(idx))/N;        % 初步振幅
             phi0 = angle(Y(idx));        % 初步相位
             x0 = [B0td, phi0];
+            % =========================
+            % Hilbert 初值估计
+            % =========================
+
+            % A0 = A - mean(A);              % 去直流
+            % omega = 4*pi*h / Lcar;         % 已知几何频率
+            % 
+            % z = hilbert(A0);               % 解析信号
+            % phi = unwrap(angle(z));        % 瞬时相位
+            % 
+            % % 相位初值
+            % e0_hilbert = mean(phi - omega*d);
+            % 
+            % % 振幅初值（可选）
+            % B0_hilbert = mean(abs(z));
+            % x0 = [B0_hilbert, e0_hilbert];
+
+
+
 
 
         else
@@ -294,22 +313,65 @@ if nol1 == 0
         %% =========================
         % SNR 周期法校正（NLS）
         %=========================
-        while e_nls >  2*pi
-            e_nls = e_nls - 2*pi;
-        end
-        while e_nls < -2*pi
-            e_nls = e_nls + 2*pi;
-        end
-        if B_nls < 0
-            B_nls = -B_nls;
-            e_nls = e_nls + pi;
-        end
-        while e_nls >  2*pi
-            e_nls = e_nls - 2*pi;
-        end
-        while e_nls < -2*pi
-            e_nls = e_nls + 2*pi;
-        end
+        % while e_nls >  2*pi
+        %     e_nls = e_nls - 2*pi;
+        % end
+        % while e_nls < -2*pi
+        %     e_nls = e_nls + 2*pi;
+        % end
+        % if B_nls < 0
+        %     B_nls = -B_nls;
+        %     e_nls = e_nls + pi;
+        % end
+        % while e_nls >  2*pi
+        %     e_nls = e_nls - 2*pi;
+        % end
+        % while e_nls < -2*pi
+        %     e_nls = e_nls + 2*pi;
+        % end
+
+        % %% =========================
+        % % 新增：相位随几何变化的斜率 (phase_slope)
+        % %% =========================
+        % 
+        % % 1. 去直流
+        % A0 = A - mean(A);
+        % 
+        % % 2. Hilbert 获取瞬时相位
+        % z  = hilbert(A0);
+        % phi_inst = unwrap(angle(z));    % 瞬时相位
+        % 
+        % % 3. 几何变量
+        % x_geo = d(:);
+        % y_phi = phi_inst(:);
+        % 
+        % % 4. 剔除异常值
+        % good = isfinite(x_geo) & isfinite(y_phi);
+        % x_geo = x_geo(good);
+        % y_phi = y_phi(good);
+        % 
+        % % 5. 平滑处理（移动平均）
+        % window_len = 5; % 可调，平滑窗口大小
+        % y_phi_smooth = movmean(y_phi, window_len);
+        % 
+        % % 6. 多段拟合取平均斜率
+        % nseg = 2; % 可调，分段数量
+        % seg_edges = linspace(min(x_geo), max(x_geo), nseg+1);
+        % slopes = zeros(nseg,1);
+        % 
+        % for i = 1:nseg
+        %     idx_seg = x_geo >= seg_edges(i) & x_geo < seg_edges(i+1);
+        %     if sum(idx_seg) > 5
+        %         p_seg = polyfit(x_geo(idx_seg), y_phi_smooth(idx_seg), 1);
+        %         slopes(i) = p_seg(1);
+        %     else
+        %         slopes(i) = NaN;  % 段内数据不足
+        %     end
+        % end
+        % 
+        % % 7. 最终 phase_slope
+        % phase_slope = nanmean(slopes);  % 平均多段斜率
+        % phase_intercept = nan;          % 可选，不再使用
 
         % NLS 拟合值
         A_nls_fit = B_nls * cos((4*pi*h/Lcar).*d + e_nls);
@@ -317,10 +379,11 @@ if nol1 == 0
         % 计算 NLS MSE
         mse_nls = mean((A - A_nls_fit).^2);
 
+
         %% =========================
         % NLS 拟合结果可视化
-        %% =========================
-        % 
+        % =========================
+
         % figure; hold on; grid on;
         % 
         % % 1. 原始 SNR 残差散点
@@ -343,67 +406,91 @@ if nol1 == 0
         % 
         % legend('Location','best');
 
-        %% =========================
-        % 是否使用鲁棒最小二乘
-        %% =========================
-        usePSO = strcmp(app.window_choose_4.Value, 'On');  % 复用原开关
+%% =========================
+% 使用卡尔曼滤波（EKF）拟合 dsnr（GNSS-IR 物理一致版本）
+%% =========================
+useKF = strcmp(app.window_choose_4.Value, 'On');   % 复用原开关
 
-        omega = 4*pi*h/Lcar;
+omega = 4*pi*h/Lcar;
 
-        if usePSO
-            %% =========================
-            % 鲁棒最小二乘（Robust NLS）
-            %% =========================
-            modelFun = @(beta, x) beta(1) * cos(omega*x + beta(2));
-            beta0 = [B0, e0];   % 初值（可用 NLS 初值）
+if useKF
+    %% ---------- EKF 初始化 ----------
+    xk = [abs(B0); e0];                 % 状态：[振幅 B (>0); 相位 e]
+    Pk = diag([0.1^2, 0.1^2]);           % 初始协方差
 
-            opts_robust = statset('nlinfit');
-            opts_robust.RobustWgtFun = 'bisquare';  % 推荐
-            opts_robust.Display = 'off';
+    F = eye(2);                         % 状态转移矩阵
+    Q = diag([1e-6, 1e-6]);              % 过程噪声（控制平滑度）
+    R = var(dsnr);                      % 观测噪声
 
-            try
-                beta_robust = nlinfit(d, A, modelFun, beta0, opts_robust);
+    N = length(d);
+    dsnr_kf_fit = zeros(N,1);
 
-                B_robust = beta_robust(1);
-                e_robust = beta_robust(2);
+    %% ---------- EKF 递推 ----------
+    for k = 1:N
+        % ===== 预测 =====
+        x_pred = F * xk;
+        P_pred = F * Pk * F' + Q;
 
-                A_robust_fit = modelFun(beta_robust, d);
-                mse_robust = mean((A - A_robust_fit).^2);
+        % ===== 观测模型（关键：负 cos）=====
+        dk = d(k);
+        h_pred = - x_pred(1) * cos(omega*dk + x_pred(2));
 
-            catch
-                B_robust = NaN;
-                e_robust = NaN;
-                mse_robust = Inf;
-            end
+        % ===== 雅可比矩阵 =====
+        Hk = [ ...
+            -cos(omega*dk + x_pred(2)), ...
+             x_pred(1)*sin(omega*dk + x_pred(2)) ];
 
-            %% =========================
-            % 输出对比结果
-            %% =========================
-            B_est = B_robust;
-            e_est = e_robust;
+        % ===== 卡尔曼增益 =====
+        S = Hk * P_pred * Hk' + R;
+        K = P_pred * Hk' / S;
 
-            fprintf('cnt=%d, MSE NLS=%.6f, MSE Robust=%.6f --> ', ...
-                cnt, mse_nls, mse_robust);
+        % ===== 更新 =====
+        xk = x_pred + K * (dsnr(k) - h_pred);
+        Pk = (eye(2) - K*Hk) * P_pred;
 
-            if mse_robust < mse_nls
-                fprintf('结论：鲁棒最小二乘拟合更好\n');
-            elseif mse_robust > mse_nls
-                fprintf('结论：普通 NLS 拟合更好\n');
-            else
-                fprintf('结论：鲁棒最小二乘与 NLS 拟合效果相同\n');
-            end
-
-        else
-            %% =========================
-            % 不使用鲁棒方法，退回普通 NLS
-            %% =========================
-            B_est = B_nls;
-            e_est = e_nls;
-            mse_robust = NaN;
-
-            fprintf('cnt=%d, MSE NLS=%.6f, Robust 未使用 --> 结论：仅 NLS 可用\n', ...
-                cnt, mse_nls);
+        % ===== 强制振幅为正（物理约束）=====
+        if xk(1) < 0
+            xk(1) = -xk(1);
+            xk(2) = xk(2) + pi;
         end
+
+        % ===== 保存当前拟合值 =====
+        dsnr_kf_fit(k) = - xk(1) * cos(omega*dk + xk(2));
+    end
+
+    %% ---------- EKF 最终参数 ----------
+    B_est = xk(1);
+    e_est = xk(2);
+
+    % 相位归一化到 [-pi, pi]
+    e_est = atan2(sin(e_est), cos(e_est));
+
+    %% ---------- 用最终参数重新生成完整拟合曲线 ----------
+    dsnr_kf_fit = - B_est * cos(omega*d + e_est);
+
+    %% =========================
+    % 画图：dsnr 原始点 + EKF 拟合曲线
+    % =========================
+    [ds, idx] = sort(d);
+
+    figure;
+    scatter(d, dsnr, 18, 'k', 'filled'); hold on;
+    plot(ds, dsnr_kf_fit(idx), 'r-', 'LineWidth', 2);
+
+    xlabel('d');
+    ylabel('dsnr');
+    title('dsnr 原始点与卡尔曼滤波拟合曲线（GNSS-IR）');
+
+    legend('dsnr 原始点', '卡尔曼滤波拟合曲线', 'Location', 'best');
+    grid on;
+
+else
+    fprintf('卡尔曼滤波未启用，保持原算法\n');
+    B_est = B_nls;
+    e_est = e_nls;
+end
+
+
 
 %%   SNR_Result_Nom采用的输出
         % 获取当前 App 类名
@@ -454,6 +541,7 @@ if nol1 == 0
         %% =========================
         slvlr(cnt,7) = B_est;
         slvlr(cnt,8) = e_est;
+        %slvlr(cnt,8) = phase_slope;
 
 
 
